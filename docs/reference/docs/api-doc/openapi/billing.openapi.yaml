@@ -1,0 +1,608 @@
+openapi: 3.0.3
+info:
+  title: CSMS Billing Service API
+  version: 1.0.0
+servers:
+  - url: http://localhost:8080
+    description: Public gateway only
+  - url: http://billing-service:3005
+    description: Internal Docker network
+paths:
+  /api/billing/orders/{id}/preview:
+    get:
+      operationId: get_api_billing_orders_id_preview
+      summary: Đọc Order OPEN không rỗng; không khóa, không ghi nhận tiền.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Preview"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: ACCOUNT_LOCKED, FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: ORDER_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: CHECKOUT_IN_PROGRESS, ORDER_ALREADY_CANCELLED, ORDER_ALREADY_PAID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: ORDER_IS_EMPTY
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-roles:
+        - STAFF
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+  /api/billing/orders/{id}/checkout:
+    post:
+      operationId: post_api_billing_orders_id_checkout
+      summary: "REST đồng bộ: Idempotency-Key là checkoutId UUID, lưu invoices.checkout_id UNIQUE. Nếu invoice cùng
+        checkoutId/orderId/staffId/paymentMethod/expectedTotal tồn tại, trả 200 Invoice và không thu tiền,
+        mark-paid hoặc release lại. Không kiểm tra lại expectedOrderVersion cũ ở nhánh replay. Nếu chưa có
+        invoice: khóa Order, kiểm tra tổng, ghi invoice, mark-paid, release; hoàn tất trả 201 Invoice."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Idempotent replay
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Invoice"
+                required:
+                  - data
+                additionalProperties: false
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Invoice"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: ACCOUNT_LOCKED, FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: ORDER_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: CHECKOUT_IN_PROGRESS, IDEMPOTENCY_KEY_REUSED, ORDER_ALREADY_CANCELLED, ORDER_ALREADY_PAID,
+            PAYMENT_AMOUNT_CHANGED, VERSION_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: ORDER_IS_EMPTY
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: "DEPENDENCY_UNAVAILABLE; lỗi một phần hoặc kết quả chưa rõ. Nếu invoice đã tồn tại,
+            error.details.paymentRecorded=true kèm invoiceId/orderId/checkoutId và
+            manualReconciliationRequired=true; không thu tiền lại và không rollback invoice. Timeout commit
+            chưa rõ: không khẳng định chưa thanh toán; đối soát thủ công."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-roles:
+        - STAFF
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                paymentMethod:
+                  type: string
+                  enum:
+                    - CASH
+                    - BANK_TRANSFER
+                expectedOrderVersion:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483647
+                expectedTotal:
+                  type: integer
+                  minimum: 1
+                  maximum: 9007199254740991
+              required:
+                - paymentMethod
+                - expectedOrderVersion
+                - expectedTotal
+              additionalProperties: false
+  /api/billing/invoices:
+    get:
+      operationId: get_api_billing_invoices
+      summary: Danh sách hóa đơn đã ghi nhận; paidAt giảm dần.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Invoice"
+                  meta:
+                    type: object
+                    properties:
+                      page:
+                        type: integer
+                        minimum: 1
+                        maximum: 2147483647
+                      limit:
+                        type: integer
+                        minimum: 1
+                        maximum: 100
+                      total:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                    required:
+                      - page
+                      - limit
+                      - total
+                    additionalProperties: false
+                required:
+                  - data
+                  - meta
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: ACCOUNT_LOCKED, FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-roles:
+        - MANAGER
+      parameters:
+        - name: date
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+  /api/billing/invoices/{id}:
+    get:
+      operationId: get_api_billing_invoices_id
+      summary: Chi tiết hóa đơn bất biến.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Invoice"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: ACCOUNT_LOCKED, FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: INVOICE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-roles:
+        - MANAGER
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+  /api/billing/revenue/daily:
+    get:
+      operationId: get_api_billing_revenue_daily
+      summary: Doanh thu theo ngày Asia/Ho_Chi_Minh từ invoices đã ghi nhận. Cộng chính xác trước khi chuyển
+        JavaScript number; nếu tổng, các tổng theo phương thức hoặc invoiceCount vượt 9007199254740991, trả
+        HTTP 500 REVENUE_OVERFLOW, không trả số làm tròn hoặc chuỗi.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      date:
+                        type: string
+                        format: date
+                      timezone:
+                        type: string
+                        enum:
+                          - Asia/Ho_Chi_Minh
+                      totalRevenue:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                      invoiceCount:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                      cashRevenue:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                      bankTransferRevenue:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                    required:
+                      - date
+                      - timezone
+                      - totalRevenue
+                      - invoiceCount
+                      - cashRevenue
+                      - bankTransferRevenue
+                    additionalProperties: false
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: ACCOUNT_LOCKED, FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR, REVENUE_OVERFLOW
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-roles:
+        - MANAGER
+      parameters:
+        - name: date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+components:
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              type: object
+              nullable: true
+              additionalProperties: true
+          required:
+            - code
+            - message
+            - details
+          additionalProperties: false
+      required:
+        - error
+      additionalProperties: false
+    Invoice:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        orderId:
+          type: string
+          format: uuid
+        tableId:
+          type: string
+          format: uuid
+        staffId:
+          type: string
+          format: uuid
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              productName:
+                type: string
+              unitPrice:
+                type: integer
+                minimum: 1
+                maximum: 9007199254740991
+              quantity:
+                type: integer
+                minimum: 1
+                maximum: 2147483647
+            required:
+              - productName
+              - unitPrice
+              - quantity
+            additionalProperties: false
+        totalAmount:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        paymentMethod:
+          type: string
+          enum:
+            - CASH
+            - BANK_TRANSFER
+        paidAt:
+          type: string
+          format: date-time
+        checkoutId:
+          type: string
+          format: uuid
+      required:
+        - id
+        - orderId
+        - tableId
+        - staffId
+        - items
+        - totalAmount
+        - paymentMethod
+        - paidAt
+        - checkoutId
+      additionalProperties: false
+    Preview:
+      type: object
+      properties:
+        orderId:
+          type: string
+          format: uuid
+        orderVersion:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              productName:
+                type: string
+              unitPrice:
+                type: integer
+                minimum: 1
+                maximum: 9007199254740991
+              quantity:
+                type: integer
+                minimum: 1
+                maximum: 2147483647
+              subtotal:
+                type: integer
+                minimum: 1
+                maximum: 9007199254740991
+            required:
+              - productName
+              - unitPrice
+              - quantity
+              - subtotal
+            additionalProperties: false
+        totalAmount:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+      required:
+        - orderId
+        - orderVersion
+        - items
+        - totalAmount
+      additionalProperties: false
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    serviceName:
+      type: apiKey
+      in: header
+      name: X-Service-Name
+    serviceToken:
+      type: apiKey
+      in: header
+      name: X-Service-Token

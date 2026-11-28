@@ -1,0 +1,1421 @@
+openapi: 3.0.3
+info:
+  title: CSMS Order Service API
+  version: 1.0.0
+servers:
+  - url: http://localhost:8080
+    description: Public gateway only
+  - url: http://order-service:3004
+    description: Internal Docker network
+paths:
+  /api/orders:
+    post:
+      operationId: post_api_orders
+      summary: Tạo Order OPEN rỗng bằng orderId UUID do client giữ ổn định. Nếu ID đã tồn tại và tableId/staffId
+        khớp, trả Order hiện tại (200), không occupy hoặc tạo lại; khác dữ liệu trả 409
+        IDEMPOTENCY_KEY_REUSED. staffId lấy từ JWT.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: "Idempotent replay: Order hiện tại, kể cả PAID/CANCELLED; không tạo lại."
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Order"
+                required:
+                  - data
+                additionalProperties: false
+        "201":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Order"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: ACCOUNT_LOCKED, FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: TABLE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: IDEMPOTENCY_KEY_REUSED, TABLE_INACTIVE, TABLE_OCCUPIED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE; kết quả chưa rõ hoặc chiếm bàn/lưu Order chỉ thành công một phần. Dùng
+            cùng orderId; có thể cần đối soát thủ công.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-roles:
+        - STAFF
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tableId:
+                  type: string
+                  format: uuid
+                orderId:
+                  type: string
+                  format: uuid
+              required:
+                - orderId
+                - tableId
+              additionalProperties: false
+    get:
+      operationId: get_api_orders
+      summary: Lịch sử; sắp xếp createdAt giảm dần, id làm tie-breaker.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Order"
+                  meta:
+                    type: object
+                    properties:
+                      page:
+                        type: integer
+                        minimum: 1
+                        maximum: 2147483647
+                      limit:
+                        type: integer
+                        minimum: 1
+                        maximum: 100
+                      total:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                    required:
+                      - page
+                      - limit
+                      - total
+                    additionalProperties: false
+                required:
+                  - data
+                  - meta
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: ACCOUNT_LOCKED, FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-roles:
+        - MANAGER
+        - STAFF
+      parameters:
+        - name: tableId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - OPEN
+              - PAID
+              - CANCELLED
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+            default: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+  /api/orders/active:
+    get:
+      operationId: get_api_orders_active
+      summary: Đơn OPEN theo bàn; data:null nếu không có.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      tableId:
+                        type: string
+                        format: uuid
+                      staffId:
+                        type: string
+                        format: uuid
+                      status:
+                        type: string
+                        enum:
+                          - OPEN
+                          - PAID
+                          - CANCELLED
+                      version:
+                        type: integer
+                        minimum: 1
+                        maximum: 2147483647
+                      isCheckingOut:
+                        type: boolean
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              format: uuid
+                            productId:
+                              type: string
+                              format: uuid
+                            productName:
+                              type: string
+                            unitPrice:
+                              type: integer
+                              minimum: 1
+                              maximum: 9007199254740991
+                            quantity:
+                              type: integer
+                              minimum: 1
+                              maximum: 2147483647
+                            subtotal:
+                              type: integer
+                              minimum: 1
+                              maximum: 9007199254740991
+                          required:
+                            - id
+                            - productId
+                            - productName
+                            - unitPrice
+                            - quantity
+                            - subtotal
+                          additionalProperties: false
+                      totalAmount:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                      createdAt:
+                        type: string
+                        format: date-time
+                      updatedAt:
+                        type: string
+                        format: date-time
+                      closedAt:
+                        type: string
+                        format: date-time
+                        nullable: true
+                    required:
+                      - id
+                      - tableId
+                      - staffId
+                      - status
+                      - version
+                      - isCheckingOut
+                      - items
+                      - totalAmount
+                      - createdAt
+                      - updatedAt
+                      - closedAt
+                    additionalProperties: false
+                    nullable: true
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: ACCOUNT_LOCKED, FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-roles:
+        - MANAGER
+        - STAFF
+      parameters:
+        - name: tableId
+          in: query
+          required: true
+          schema:
+            type: string
+            format: uuid
+  /api/orders/{id}:
+    get:
+      operationId: get_api_orders_id
+      summary: Chi tiết đơn.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Order"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: ACCOUNT_LOCKED, FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: ORDER_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-roles:
+        - MANAGER
+        - STAFF
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+  /api/orders/{id}/items:
+    post:
+      operationId: post_api_orders_id_items
+      summary: Thêm số lượng; lấy giá chính thức từ Menu; gộp cùng productId và unitPrice.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Order"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: ACCOUNT_LOCKED, FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: ORDER_NOT_FOUND, PRODUCT_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: CHECKOUT_IN_PROGRESS, ORDER_ALREADY_CANCELLED, ORDER_ALREADY_PAID, PRODUCT_UNAVAILABLE,
+            VERSION_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-roles:
+        - STAFF
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                productId:
+                  type: string
+                  format: uuid
+                quantity:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483647
+                expectedVersion:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483647
+              required:
+                - productId
+                - quantity
+                - expectedVersion
+              additionalProperties: false
+  /api/orders/{id}/items/{itemId}:
+    patch:
+      operationId: patch_api_orders_id_items_itemId
+      summary: Quantity là số lượng tuyệt đối; giảm giữ giá; tăng phải kiểm tra Menu; giá đổi thì dùng Add Item.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Order"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: ACCOUNT_LOCKED, FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: ORDER_ITEM_NOT_FOUND, ORDER_NOT_FOUND, PRODUCT_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: CHECKOUT_IN_PROGRESS, ORDER_ALREADY_CANCELLED, ORDER_ALREADY_PAID, PRODUCT_PRICE_CHANGED,
+            PRODUCT_UNAVAILABLE, VERSION_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-roles:
+        - STAFF
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                quantity:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483647
+                expectedVersion:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483647
+              required:
+                - quantity
+                - expectedVersion
+              additionalProperties: false
+    delete:
+      operationId: delete_api_orders_id_items_itemId
+      summary: Xóa dòng món; đơn rỗng vẫn OPEN.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Order"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: ACCOUNT_LOCKED, FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: ORDER_ITEM_NOT_FOUND, ORDER_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: CHECKOUT_IN_PROGRESS, ORDER_ALREADY_CANCELLED, ORDER_ALREADY_PAID, VERSION_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-roles:
+        - STAFF
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: itemId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: expectedVersion
+          in: query
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+  /api/orders/{id}/cancel:
+    post:
+      operationId: post_api_orders_id_cancel
+      summary: Kiểm tra expectedVersion và checkout lock, lưu CANCELLED trong local transaction rồi release đúng
+        owner. Nếu đã CANCELLED, trả Order hiện tại, có thể gọi lại release đúng owner; không tăng version.
+        Không có Idempotency-Key hoặc bản ghi theo dõi thao tác.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Order"
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: ACCOUNT_LOCKED, FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: ORDER_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: CHECKOUT_IN_PROGRESS, ORDER_ALREADY_PAID, VERSION_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE; Order có thể đã CANCELLED nhưng Table chưa được giải phóng. Đọc lại dữ
+            liệu và đối soát thủ công, không mở lại đơn.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-roles:
+        - STAFF
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expectedVersion:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483647
+              required:
+                - expectedVersion
+              additionalProperties: false
+  /internal/orders/{id}:
+    get:
+      operationId: get_internal_orders_id
+      summary: Đọc snapshot hiện tại cho Billing; gồm checkoutId nullable. Không trả tiến độ xử lý.
+      security:
+        - serviceName: []
+          serviceToken: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        format: uuid
+                      tableId:
+                        type: string
+                        format: uuid
+                      staffId:
+                        type: string
+                        format: uuid
+                      status:
+                        type: string
+                        enum:
+                          - OPEN
+                          - PAID
+                          - CANCELLED
+                      version:
+                        type: integer
+                        minimum: 1
+                        maximum: 2147483647
+                      isCheckingOut:
+                        type: boolean
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                              format: uuid
+                            productId:
+                              type: string
+                              format: uuid
+                            productName:
+                              type: string
+                            unitPrice:
+                              type: integer
+                              minimum: 1
+                              maximum: 9007199254740991
+                            quantity:
+                              type: integer
+                              minimum: 1
+                              maximum: 2147483647
+                            subtotal:
+                              type: integer
+                              minimum: 1
+                              maximum: 9007199254740991
+                          required:
+                            - id
+                            - productId
+                            - productName
+                            - unitPrice
+                            - quantity
+                            - subtotal
+                          additionalProperties: false
+                      totalAmount:
+                        type: integer
+                        minimum: 0
+                        maximum: 9007199254740991
+                      createdAt:
+                        type: string
+                        format: date-time
+                      updatedAt:
+                        type: string
+                        format: date-time
+                      closedAt:
+                        type: string
+                        format: date-time
+                        nullable: true
+                      checkoutId:
+                        type: string
+                        format: uuid
+                        nullable: true
+                    required:
+                      - id
+                      - tableId
+                      - staffId
+                      - status
+                      - version
+                      - isCheckingOut
+                      - items
+                      - totalAmount
+                      - createdAt
+                      - updatedAt
+                      - closedAt
+                      - checkoutId
+                    additionalProperties: false
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: ORDER_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-allowed-callers:
+        - billing
+      servers:
+        - url: http://order-service:3004
+          description: Internal Docker network
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+  /internal/orders/{id}/prepare-checkout:
+    post:
+      operationId: post_internal_orders_id_prepare_checkout
+      summary: Khóa đơn OPEN không rỗng với version đúng; cùng checkoutId đang khóa trả snapshot trước khi kiểm tra
+        version.
+      security:
+        - serviceName: []
+          serviceToken: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      orderId:
+                        type: string
+                        format: uuid
+                      tableId:
+                        type: string
+                        format: uuid
+                      checkoutId:
+                        type: string
+                        format: uuid
+                      status:
+                        type: string
+                        enum:
+                          - OPEN
+                      version:
+                        type: integer
+                        minimum: 1
+                        maximum: 2147483647
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            productName:
+                              type: string
+                            unitPrice:
+                              type: integer
+                              minimum: 1
+                              maximum: 9007199254740991
+                            quantity:
+                              type: integer
+                              minimum: 1
+                              maximum: 2147483647
+                          required:
+                            - productName
+                            - unitPrice
+                            - quantity
+                          additionalProperties: false
+                      totalAmount:
+                        type: integer
+                        minimum: 1
+                        maximum: 9007199254740991
+                    required:
+                      - orderId
+                      - tableId
+                      - checkoutId
+                      - status
+                      - version
+                      - items
+                      - totalAmount
+                    additionalProperties: false
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: ORDER_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: CHECKOUT_IN_PROGRESS, INVALID_CHECKOUT_ID, ORDER_ALREADY_CANCELLED, ORDER_ALREADY_PAID,
+            VERSION_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: ORDER_IS_EMPTY
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-allowed-callers:
+        - billing
+      servers:
+        - url: http://order-service:3004
+          description: Internal Docker network
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                checkoutId:
+                  type: string
+                  format: uuid
+                expectedVersion:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483647
+              required:
+                - checkoutId
+                - expectedVersion
+              additionalProperties: false
+  /internal/orders/{id}/mark-paid:
+    post:
+      operationId: post_internal_orders_id_mark_paid
+      summary: Chỉ khóa đúng checkoutId; PAID cùng ID trả thành công không đổi version/closedAt.
+      security:
+        - serviceName: []
+          serviceToken: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      orderId:
+                        type: string
+                        format: uuid
+                      status:
+                        type: string
+                        enum:
+                          - PAID
+                      version:
+                        type: integer
+                        minimum: 1
+                        maximum: 2147483647
+                      closedAt:
+                        type: string
+                        format: date-time
+                    required:
+                      - orderId
+                      - status
+                      - version
+                      - closedAt
+                    additionalProperties: false
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: ORDER_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: INVALID_CHECKOUT_ID, ORDER_ALREADY_CANCELLED, ORDER_ALREADY_PAID, VERSION_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-allowed-callers:
+        - billing
+      servers:
+        - url: http://order-service:3004
+          description: Internal Docker network
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                checkoutId:
+                  type: string
+                  format: uuid
+              required:
+                - checkoutId
+              additionalProperties: false
+  /internal/orders/{id}/abort-checkout:
+    post:
+      operationId: post_internal_orders_id_abort_checkout
+      summary: "Compensation trực tiếp: Billing chỉ gọi khi biết chắc chưa có invoice, không có insert/commit hoặc
+        request thanh toán còn chưa rõ kết quả. Chỉ mở khóa đúng checkoutId; OPEN đã không có khóa trả 200
+        aborted=false, không tăng version. Không tự mở khóa khi timeout. Không lưu kết quả abort để chặn
+        delayed request."
+      security:
+        - serviceName: []
+          serviceToken: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      orderId:
+                        type: string
+                        format: uuid
+                      aborted:
+                        type: boolean
+                      version:
+                        type: integer
+                        minimum: 1
+                        maximum: 2147483647
+                      isCheckingOut:
+                        type: boolean
+                    required:
+                      - orderId
+                      - aborted
+                      - version
+                      - isCheckingOut
+                    additionalProperties: false
+                required:
+                  - data
+                additionalProperties: false
+        "400":
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: UNAUTHORIZED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "403":
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: ORDER_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: INVALID_CHECKOUT_ID, ORDER_ALREADY_CANCELLED, ORDER_ALREADY_PAID, VERSION_CONFLICT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: INTERNAL_SERVER_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: DEPENDENCY_UNAVAILABLE
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+      x-allowed-callers:
+        - billing
+      servers:
+        - url: http://order-service:3004
+          description: Internal Docker network
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                checkoutId:
+                  type: string
+                  format: uuid
+              required:
+                - checkoutId
+              additionalProperties: false
+components:
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            details:
+              type: object
+              nullable: true
+              additionalProperties: true
+          required:
+            - code
+            - message
+            - details
+          additionalProperties: false
+      required:
+        - error
+      additionalProperties: false
+    Order:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        tableId:
+          type: string
+          format: uuid
+        staffId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - OPEN
+            - PAID
+            - CANCELLED
+        version:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+        isCheckingOut:
+          type: boolean
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              productId:
+                type: string
+                format: uuid
+              productName:
+                type: string
+              unitPrice:
+                type: integer
+                minimum: 1
+                maximum: 9007199254740991
+              quantity:
+                type: integer
+                minimum: 1
+                maximum: 2147483647
+              subtotal:
+                type: integer
+                minimum: 1
+                maximum: 9007199254740991
+            required:
+              - id
+              - productId
+              - productName
+              - unitPrice
+              - quantity
+              - subtotal
+            additionalProperties: false
+        totalAmount:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        closedAt:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+        - id
+        - tableId
+        - staffId
+        - status
+        - version
+        - isCheckingOut
+        - items
+        - totalAmount
+        - createdAt
+        - updatedAt
+        - closedAt
+      additionalProperties: false
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    serviceName:
+      type: apiKey
+      in: header
+      name: X-Service-Name
+    serviceToken:
+      type: apiKey
+      in: header
+      name: X-Service-Token
