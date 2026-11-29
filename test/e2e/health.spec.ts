@@ -27,12 +27,21 @@ describe('standalone health scaffold', () => {
       data: { status: 'ok', service: 'billing-service' },
     });
   });
-  it('publishes only the implemented health endpoint in runtime OpenAPI', async () => {
+  it('publishes health and the learning preview endpoint', async () => {
     const response = await request(app.getHttpServer())
       .get('/docs-json')
       .expect(200);
-    expect(Object.keys(response.body.paths)).toEqual(['/health']);
+    expect(Object.keys(response.body.paths).sort()).toEqual([
+      '/api/billing/orders/{id}/preview',
+      '/health',
+    ]);
     expect(response.body.paths['/health'].get.responses['200']).toBeDefined();
+  });
+  it('rejects malformed order IDs', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/api/billing/orders/not-a-uuid/preview')
+      .expect(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
   });
   it('returns a normalized 404 for unimplemented business routes', async () => {
     const response = await request(app.getHttpServer())

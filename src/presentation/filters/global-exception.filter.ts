@@ -6,6 +6,7 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { ApiException } from '../errors/api.exception';
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
@@ -22,9 +23,15 @@ export class GlobalExceptionFilter implements ExceptionFilter {
           : 'HTTP_ERROR';
     let message = 'Request failed';
     let details: Record<string, unknown> | null = null;
-    if (status >= 500) {
+    if (exception instanceof ApiException && status === 503) {
+      code = exception.code;
+      message = exception.message;
+    } else if (status >= 500) {
       code = 'INTERNAL_SERVER_ERROR';
       message = 'Internal server error';
+    } else if (exception instanceof ApiException) {
+      code = exception.code;
+      message = exception.message;
     } else if (exception instanceof HttpException) {
       const body = exception.getResponse();
       if (typeof body === 'string') message = body;

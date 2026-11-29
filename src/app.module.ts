@@ -5,6 +5,11 @@ import { createDatabaseOptions } from './infrastructure/config/database.config';
 import { validateEnvironment } from './infrastructure/config/environment';
 import { SERVICE_NAME } from './infrastructure/config/service.config';
 import { HealthController } from './presentation/controllers/health.controller';
+import { BillingController } from './presentation/controllers/billing.controller';
+import type { OrderGateway } from './application/ports/order.gateway';
+import { PreviewOrderUseCase } from './application/use-cases/preview-order.use-case';
+import { HttpOrderGateway } from './infrastructure/gateways/http-order.gateway';
+const ORDER_GATEWAY = Symbol('ORDER_GATEWAY');
 
 @Module({})
 export class AppModule {
@@ -34,8 +39,24 @@ export class AppModule {
             ]
           : []),
       ],
-      controllers: [HealthController],
-      providers: [{ provide: 'SERVICE_NAME', useValue: SERVICE_NAME }],
+      controllers: [HealthController, BillingController],
+      providers: [
+        { provide: 'SERVICE_NAME', useValue: SERVICE_NAME },
+        {
+          provide: ORDER_GATEWAY,
+          inject: [ConfigService],
+          useFactory: (settings: ConfigService) =>
+            new HttpOrderGateway(
+              settings.get<string>('ORDER_SERVICE_URL') ?? '',
+              settings.get<string>('ORDER_SERVICE_TOKEN') ?? '',
+            ),
+        },
+        {
+          provide: PreviewOrderUseCase,
+          inject: [ORDER_GATEWAY],
+          useFactory: (gateway: OrderGateway) => new PreviewOrderUseCase(gateway),
+        },
+      ],
     };
   }
 }
