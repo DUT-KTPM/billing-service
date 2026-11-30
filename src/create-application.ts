@@ -17,11 +17,12 @@ export function configureApplication(app: INestApplication): void {
   );
   app.useGlobalFilters(new GlobalExceptionFilter());
   const settings = new DocumentBuilder()
-    .setTitle(SERVICE_NAME + ' initialization')
+    .setTitle(SERVICE_NAME)
     .setDescription(
-      'Base flow: health and preview via Order HTTP API, without authentication yet. Official contracts: docs/reference/docs/api-doc/.',
+      'Billing preview/checkout require active STAFF authentication. Persistence and User/checkout integrations are not connected; these fail closed with 503. Official contracts: docs/reference/docs/api-doc/.',
     )
     .setVersion('0.1.0')
+    .addBearerAuth()
     .build();
   SwaggerModule.setup('docs', app, SwaggerModule.createDocument(app, settings));
 }

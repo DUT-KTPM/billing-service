@@ -8,7 +8,6 @@ export interface Environment {
   DIRECT_DATABASE_URL?: string;
 }
 
-// Configuration errors name the field, never echo connection strings or secrets.
 export function validateDatabaseUrl(value: unknown, field: string): string {
   if (typeof value !== 'string' || !value.trim())
     throw new Error(field + ' is required');
@@ -34,7 +33,6 @@ export function validateDatabaseUrl(value: unknown, field: string): string {
   ) {
     throw new Error(field + ' requires TLS via sslmode');
   }
-  // Avoid connection-string options overriding certificate verification below.
   for (const key of url.searchParams.keys()) {
     if (key.startsWith('ssl') && key !== 'sslmode')
       throw new Error(field + ' has unsupported TLS options');

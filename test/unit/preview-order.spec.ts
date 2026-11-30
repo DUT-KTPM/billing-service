@@ -24,18 +24,24 @@ describe('PreviewOrderUseCase', () => {
   });
 
   it('rejects missing orders', async () => {
-    await expect(preview(null)).rejects.toMatchObject({ code: 'ORDER_NOT_FOUND' });
+    await expect(preview(null)).rejects.toMatchObject({
+      code: 'ORDER_NOT_FOUND',
+    });
   });
 
   it.each([
     ['PAID', 'ORDER_ALREADY_PAID'],
     ['CANCELLED', 'ORDER_ALREADY_CANCELLED'],
   ] as const)('rejects %s orders', async (status, code) => {
-    await expect(preview({ ...snapshot(), status })).rejects.toMatchObject({ code });
+    await expect(preview({ ...snapshot(), status })).rejects.toMatchObject({
+      code,
+    });
   });
 
   it('rejects checkout locks', async () => {
-    await expect(preview({ ...snapshot(), isCheckingOut: true })).rejects.toMatchObject({
+    await expect(
+      preview({ ...snapshot(), isCheckingOut: true }),
+    ).rejects.toMatchObject({
       code: 'CHECKOUT_IN_PROGRESS',
     });
   });
@@ -46,15 +52,22 @@ describe('PreviewOrderUseCase', () => {
     });
   });
 
-  it.each([0, -1, 1.5, 2147483648])('rejects invalid quantity %s', async (quantity) => {
-    const order = snapshot();
-    order.items[0].quantity = quantity;
-    await expect(preview(order)).rejects.toThrow('Invalid quantity');
-  });
+  it.each([0, -1, 1.5, 2147483648])(
+    'rejects invalid quantity %s',
+    async (quantity) => {
+      const order = snapshot();
+      order.items[0].quantity = quantity;
+      await expect(preview(order)).rejects.toThrow('Invalid quantity');
+    },
+  );
 
   it('accepts the maximum permitted quantity', async () => {
     const order = snapshot();
-    order.items[0] = { productName: 'Coffee', unitPrice: 1, quantity: 2147483647 };
+    order.items[0] = {
+      productName: 'Coffee',
+      unitPrice: 1,
+      quantity: 2147483647,
+    };
     expect((await preview(order)).totalAmount).toBe(2147483647);
   });
 

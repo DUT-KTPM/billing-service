@@ -2,7 +2,7 @@
 
 ## Current scope and authoritative sources
 
-Project Initialization only: technical NestJS scaffold with GET /health, validation/error handling, configuration and tests. Do not implement business logic, Domain Entities/States, repository implementations, schema or actual migrations until separately requested. Do not configure shared Nginx/Compose or initialize frontend. No automatic commit or push; user review is required.
+Current user-authorized scope: Billing Invoice domain, repository/gateway interfaces, checkout application flow and protected preview/checkout HTTP endpoints. Develop and verify Billing independently with test-only adapters. Database persistence/schema/migrations and new real Order/Table/User HTTP integrations remain out of scope. Runtime uses unavailable adapters and fails closed rather than storing fake payments or trusting fake accounts. Do not configure shared Nginx/Compose or initialize frontend. No automatic commit or push; user review is required.
 
 Canonical design is GitHub DUT-KTPM/infrastructure, locally ../infrastructure/AGENTS.md and ../infrastructure/docs/. Read it when accessible. A full readable reference snapshot exists in docs/reference/ (including its AGENTS.md and all design docs), with source base commit and SHA-256 manifest in docs/reference/source-manifest.json. Read docs/reference/SOURCE.md first. Snapshots are references, not independently editable contracts or permission to implement illustrative design code. Later user instructions take precedence. Refresh canonical docs and all affected provider/consumer copies together when approved contracts change.
 
@@ -24,9 +24,9 @@ Public: GET /api/billing/orders/{id}/preview and POST /api/billing/orders/{id}/c
 
 Order for read/prepare-checkout/mark-paid/conditionally-safe abort; Table for matching-owner release; User for current auth-status. Billing coordinates synchronous REST directly. No broker, Saga framework or durable execution model.
 
-These are planned APIs only; initialization implements GET /health on 3005 and Swagger /docs, /docs-json. Health returns {data:{status:'ok',service:'billing-service'}} and checks process liveness only. Runtime Swagger must not claim business endpoints are implemented. Future success envelopes {data}, paged lists {data,meta}; errors {error:{code,message,details}}; 204 has no body. PATCH User/Product/Table information rejects empty {} and unknown properties (minProperties:1, additionalProperties:false); optional fields alone do not enforce nonempty PATCH. Do not implement business DTOs now.
+Implemented HTTP boundary: protected STAFF preview and checkout; GET /health on 3005 and Swagger /docs, /docs-json remain public. Checkout and current-account lookup require future real adapters; document this limitation in runtime Swagger. Invoice listing/detail and revenue APIs remain planned. Health returns {data:{status:'ok',service:'billing-service'}} and checks process liveness only. Success envelopes {data}, paged lists {data,meta}; errors {error:{code,message,details}}; 204 has no body. Checkout DTO rejects missing/unknown properties and validates amounts, version, payment method and UUID identities.
 
-Protected APIs must enforce exact role/current ACTIVE status (fail closed), JWT RS256 30-minute validity/issuer/audience/sub and internal X-Service-Name + X-Service-Token caller allowlists. Do not implement authentication during initialization or expose internal routes via Gateway. Pagination defaults page=1/limit=20/max=100.
+Protected APIs enforce exact role/current ACTIVE status (fail closed) and JWT RS256 30-minute validity/issuer/audience/sub. JWT verifier lives in Infrastructure; guards/decorators in Presentation call plain Application authorization classes. Staff identity comes from verified JWT sub, never checkout body. UserGateway is unavailable at runtime until integration is authorized. Keep outbound X-Service-Name + X-Service-Token and caller allowlists when connecting HTTP adapters; Billing exposes no internal business routes. Pagination defaults page=1/limit=20/max=100.
 
 ## Clean Architecture and Dependency Rule
 
@@ -46,7 +46,7 @@ No Domain BaseEntity. Optional BaseOrmEntity/AuditableOrmEntity are Infrastructu
 
 Use Node.js 24.21.0 LTS, npm 11.19.0, pinned NestJS 11.2.12 and matching package-lock.json. Keep each repository independently installable/buildable; no root npm workspace/shared source. Files kebab-case, types/classes PascalCase, methods camelCase, enum values UPPER_SNAKE_CASE. Use .dto.ts for HTTP DTOs, Input/Output for Application types, .orm-entity.ts for mappings, .use-case.ts for use cases. DTOs never expose ORM objects/password hashes/secrets. DI tokens/factories belong at Composition Root.
 
-Run npm install (npm ci when using the reviewed lock), npm run build, npm run lint, npm run format:check and npm test. npm test runs Jest projects test/unit, test/integration, test/e2e; selectors are test:unit/test:integration/test:e2e. Current integration tests exercise a test-only HTTP controller and global pipeline; current E2E proves DB-free health/Swagger. Test-only routes must never enter AppModule. Future Domain tests use pure TypeScript, Application tests fake ports, DB integration uses a separately authorized isolated owned DB. Do not claim business/concurrency/Neon tests have passed at initialization.
+Run npm ci with the reviewed lock, npm run build, npm run lint, npm run format:check and npm test. npm test runs Jest projects test/unit, test/integration, test/e2e; selectors are test:unit/test:integration/test:e2e. Tests cover pure Invoice/checkout behavior, real RSA JWT validation and guarded Billing HTTP using isolated test-only ports, plus DB-free health/Swagger. Test-only adapters/routes never enter AppModule. These tests do not prove real database constraints/concurrency or cross-service integration. DB integration requires a separately authorized isolated owned DB.
 
 ## Prohibitions and accepted MVP limits
 
@@ -54,7 +54,7 @@ Do not commit .env, credentials, live connection strings, JWT keys/tokens or log
 
 Exactly six designed tables across five contexts. No order_operations, checkout_processes, table_release_records or aborted_checkouts. No Recovery Worker, automatic crash recovery, keyed mutex, lease, fencing, tombstone, Redis, broker, distributed lock, Saga framework or durable execution/progress API/state. Keep local transactions, optimistic/checkout locks, partial unique OPEN/table, invoice order/checkout uniqueness, atomic owner updates and basic idempotency for later implementation. No database transaction across REST. Payment already recorded is never charged again or automatically rolled back. Partial failure, process crash or delayed requests may require manual reconciliation; do not promise global ACID/exactly-once/automatic completion.
 
-## Checkout and retry guidance for the next implementation phase
+## Checkout and retry rules
 
 Idempotency-Key UUID is checkoutId, persisted as invoices.checkout_id NOT NULL UNIQUE; invoices.order_id UNIQUE prevents a second invoice/order. Query invoice before prepare; same orderId/staffId/paymentMethod/expectedTotal returns existing Invoice 200 before checking obsolete expectedOrderVersion. Different replay payload returns IDEMPOTENCY_KEY_REUSED; a different checkout for an already invoiced order returns ORDER_ALREADY_PAID. UNIQUE races must be classified by reading committed data. Do not save request payload, progress or expected preview version in extra tables.
 

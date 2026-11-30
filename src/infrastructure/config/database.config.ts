@@ -8,7 +8,6 @@ export function createDatabaseOptions(
   field = 'DATABASE_URL',
 ): PostgresOptions {
   const parsed = new URL(validateDatabaseUrl(url, field));
-  // pg connection-string sslmode can override the ssl object; use explicit verified TLS.
   parsed.searchParams.delete('sslmode');
   return {
     type: 'postgres',
@@ -22,7 +21,6 @@ export function createDatabaseOptions(
   };
 }
 
-// Options only: no DataSource initialization, schema generation or migration execution.
 export function createMigrationOptions(directUrl: unknown): PostgresOptions {
   const result = createDatabaseOptions(directUrl, 'DIRECT_DATABASE_URL');
   const parsed = new URL(result.url!);

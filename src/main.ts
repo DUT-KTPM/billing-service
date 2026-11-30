@@ -10,7 +10,6 @@ async function bootstrap(): Promise<void> {
 }
 
 void bootstrap().catch(() => {
-  // Driver/configuration exceptions may contain credentials; never print their contents.
   console.error(
     'Service startup failed. Check local configuration and dependency availability.',
   );

@@ -7,10 +7,54 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiException } from '../errors/api.exception';
+import {
+  BillingError,
+  type BillingErrorCode,
+} from '../../application/errors/billing.error';
+import { PaymentPreviewError } from '../../domain/errors/payment-preview.error';
+import { PreviewOrderError } from '../../application/errors/preview-order.error';
+import { DependencyUnavailableError } from '../../application/errors/dependency-unavailable.error';
+const billingStatus: Record<BillingErrorCode, number> = {
+  UNAUTHORIZED: 401,
+  FORBIDDEN: 403,
+  ACCOUNT_LOCKED: 403,
+  VALIDATION_ERROR: 400,
+  DEPENDENCY_UNAVAILABLE: 503,
+  ORDER_NOT_FOUND: 404,
+  ORDER_ALREADY_PAID: 409,
+  ORDER_ALREADY_CANCELLED: 409,
+  CHECKOUT_IN_PROGRESS: 409,
+  ORDER_IS_EMPTY: 422,
+  IDEMPOTENCY_KEY_REUSED: 409,
+  PAYMENT_AMOUNT_CHANGED: 409,
+  VERSION_CONFLICT: 409,
+};
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
+    if (exception instanceof BillingError) {
+      exception = new ApiException(
+        exception.code,
+        exception.message,
+        billingStatus[exception.code],
+        exception.details,
+      );
+    } else if (exception instanceof PaymentPreviewError) {
+      exception = new ApiException(
+        exception.code,
+        exception.message,
+        billingStatus[exception.code],
+      );
+    } else if (exception instanceof PreviewOrderError) {
+      exception = new ApiException(exception.code, exception.message, 404);
+    } else if (exception instanceof DependencyUnavailableError) {
+      exception = new ApiException(
+        'DEPENDENCY_UNAVAILABLE',
+        'Dependency unavailable',
+        503,
+      );
+    }
     const status =
       exception instanceof HttpException
         ? exception.getStatus()
@@ -26,12 +70,14 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     if (exception instanceof ApiException && status === 503) {
       code = exception.code;
       message = exception.message;
+      details = exception.details;
     } else if (status >= 500) {
       code = 'INTERNAL_SERVER_ERROR';
       message = 'Internal server error';
     } else if (exception instanceof ApiException) {
       code = exception.code;
       message = exception.message;
+      details = exception.details;
     } else if (exception instanceof HttpException) {
       const body = exception.getResponse();
       if (typeof body === 'string') message = body;

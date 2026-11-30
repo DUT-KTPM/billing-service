@@ -44,10 +44,17 @@ export class HttpOrderGateway implements OrderGateway {
         throw new DependencyUnavailableError();
       }
       const base = new URL(this.baseUrl);
-      if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password) {
+      if (
+        !['http:', 'https:'].includes(base.protocol) ||
+        base.username ||
+        base.password
+      ) {
         throw new DependencyUnavailableError();
       }
-      const url = new URL(`/internal/orders/${encodeURIComponent(orderId)}`, base);
+      const url = new URL(
+        `/internal/orders/${encodeURIComponent(orderId)}`,
+        base,
+      );
       const response = await fetch(url, {
         headers: {
           Accept: 'application/json',

@@ -1,86 +1,75 @@
 # billing-service
 
-CSMS NestJS base flow, port **3005**. Includes health and
-`GET /api/billing/orders/{id}/preview`, backed by Order's internal HTTP API.
-Authentication is not implemented yet; this is not the complete protected
-business API. Invoice persistence, schema and migrations are not implemented.
+Billing on NestJS, port **3005**, using Clean Architecture. This phase implements Billing independently; there is no invoice database, schema or migration and no new real User/Order checkout/Table integration.
 
-Set `ORDER_SERVICE_URL` to the Order origin (locally `http://localhost:3004`) and
-`ORDER_SERVICE_TOKEN` to the internal token accepted by Order for caller `billing`.
-Put actual values only in your local environment. Keep `DATABASE_ENABLED=false`.
-Requests call `GET /internal/orders/{id}` with `X-Service-Name: billing` and
-`X-Service-Token`. The timeout is five seconds; requests are not retried.
-Missing configuration, network errors and invalid upstream responses return
-`503 DEPENDENCY_UNAVAILABLE`. Only Order's explicit `404 ORDER_NOT_FOUND` maps to
-an absent order; malformed input UUIDs return `400 VALIDATION_ERROR` locally.
+## Implemented
 
-Flow: Controller → PreviewOrderUseCase → OrderGateway (HttpOrderGateway) → Order.
-After reading the snapshot, the use case calls Domain's calculatePaymentPreview,
-which validates eligibility and uses Money to calculate exact totals. Application
-and Domain do not import NestJS or HTTP adapters. AppModule wires the dependencies.
-No fake gateway, database access, checkout, Table calls or auth guards are added.
-Tests were not run for this base-flow change. Real Order integration coverage
-remains future work.
+- Immutable `Invoice` and `InvoiceItemSnapshot`, `PaymentMethod` CASH/BANK_TRANSFER and exact integer `Money` calculations.
+- Domain `IInvoiceRepository` interface with atomic insert/commit and unique order/checkout contracts.
+- Application ports for Order read/checkout, Table owner-matching release, User current account, token verification, invoice IDs and clock.
+- `CheckoutOrderUseCase`: find existing invoice, prepare Order, validate locked snapshot and total, insert invoice, mark paid, release Table.
+- Protected `GET /api/billing/orders/{id}/preview` and `POST /api/billing/orders/{id}/checkout` (STAFF only).
+- Public `/health`, `/docs` and `/docs-json`. Invoice history/detail and daily revenue remain future work.
 
-## Install and run
+Runtime persistence, User lookup and checkout Order/Table adapters deliberately return `503 DEPENDENCY_UNAVAILABLE`. They do not store payments in memory or trust sample users. The existing preview HTTP Order gateway is retained, but protected preview also requires a real current-account adapter before it can succeed in the running application. Only tests supply fake ports.
 
-Use Node.js **24.21.0 LTS** and npm **11.19.0** (see .nvmrc/.node-version/package.json). All five services pin the same dependencies and retain package-lock.json.
+## Authentication and authorization
 
-```sh
-npm install
-cp .env.example .env
-npm run start:dev
+`JwtAuthGuard` calls plain Application `AuthenticateUser`, which uses the Infrastructure RS256 verifier. The verifier checks a configured RSA public key (at least 2048 bits), RS256 signature, issuer `csms-user-service`, audience `csms-api`, UUID subject, expiry and 1800-second lifetime. It never follows token-supplied key URLs. Set `JWT_PUBLIC_KEY` locally to the User Service public PEM key; literal backslash-n sequences are accepted. No private signing key belongs in Billing.
+
+`RolesGuard` calls `AuthorizeUser` through `UserGateway` for current role/status on every protected request. STAFF and MANAGER are independent roles. Locked accounts return `403 ACCOUNT_LOCKED`; wrong roles return `403 FORBIDDEN`; missing accounts return `401 UNAUTHORIZED`; unavailable verification returns `503`. The running app fails closed until User integration is supplied.
+
+Checkout staffId comes only from verified JWT sub. Role headers and token role claims cannot override the current User account. Health and Swagger remain public; Billing provides no internal business endpoints needing an inbound service-token guard.
+
+## Checkout contract
+
+Send a UUID `Idempotency-Key` header and body:
+
+```json
+{
+  "paymentMethod": "CASH",
+  "expectedOrderVersion": 1,
+  "expectedTotal": 60000
+}
 ```
 
-On PowerShell use `Copy-Item .env.example .env`. DATABASE_ENABLED=false by default: no database or credentials needed.
+The path orderId, header checkoutId, method, total and version are validated. Unknown body fields (including staffId) are rejected. A new completed checkout returns `201 {data: Invoice}`. A matching replay returns `200 {data: Invoice}` before checking the old preview version, without repeating mark-paid/release. Changed order/staff/method/total with the same key returns `409 IDEMPOTENCY_KEY_REUSED`; another key for an invoiced order returns `409 ORDER_ALREADY_PAID`. Confirmed unique insert conflicts are classified by reading committed data.
+
+Invoice snapshots and totals are created from the locked Order snapshot, never a client-provided item list. After a known invoice commit, a downstream failure returns `503` with `paymentRecorded=true`, invoiceId/orderId/checkoutId and `manualReconciliationRequired=true`. The invoice remains recorded. An ambiguous insert/commit returns `503` without asserting whether payment was recorded; preserve the same key for retry/manual reconciliation.
+
+There is no automatic compensation: the current request cannot prove no concurrent checkout write is unresolved, so it never calls abort after an error or amount mismatch. Amount mismatch returns `409 PAYMENT_AMOUNT_CHANGED` with reconciliation identity; the Order lock may require manual reconciliation. The abort port documents the safety requirement for future integrations. There are no cross-service transactions, background recovery, progress tables or automatic continuation on replay.
+
+## Architecture
+
+- Domain: business objects, Money and repository contract; plain TypeScript.
+- Application: use cases, authorization, input/output and dependency ports; no NestJS/TypeORM.
+- Infrastructure: JWT verification, existing preview HTTP gateway, configuration and explicitly unavailable adapters.
+- Presentation: request validation, guards/decorators, controllers and centralized error-to-HTTP mapping.
+- Composition Root: `app.module.ts`, `create-application.ts`, `main.ts` wire concrete dependencies.
+
+See [CONTEXT.md](CONTEXT.md) for domain vocabulary and [AGENTS.md](AGENTS.md) for scope. No generic repositories, CQRS, broker or Saga framework.
+
+## Install and verify
+
+Repository toolchain: Node.js **24.21.0 LTS**, npm **11.19.0**, pinned dependencies and package-lock.json.
 
 ```sh
-npm run build
-npm run start:prod
-curl http://localhost:3005/health
-```
-
-Health response: `{"data":{"status":"ok","service":"billing-service"}}`. This is process liveness only, not DB readiness. Swagger UI: [localhost:3005/docs](http://localhost:3005/docs); JSON: /docs-json. Runtime Swagger lists health and the learning preview route. Official future business APIs remain in [the contract snapshot](docs/reference/docs/api-doc/README.md). No global /api prefix is added to health.
-
-## Verify
-
-```sh
+npm ci
 npm run build
 npm run lint
 npm run format:check
 npm test
+npm run start:dev
 ```
 
-Tests cover unit configuration boundaries, integrated validation/error filtering, and the complete DB-free health application. See [test/README.md](test/README.md).
+On PowerShell use `Copy-Item .env.example .env`. Keep `DATABASE_ENABLED=false`. Put actual credentials only in local environment, never source control or logs. Tests require no database or running external service; test signing keys are generated in memory. See [test/README.md](test/README.md).
 
-## Architecture
+## Database and existing preview adapter
 
-- `src/domain`: Money, preview eligibility/calculation and domain errors.
-- `src/application`: preview use case, output type and Order gateway port; independent of NestJS.
-- `src/infrastructure`: config and HttpOrderGateway; persistence is not implemented.
-- `src/presentation`: health controller/response DTO and global exception filter; request/internal DTOs, guards/decorators remain empty.
-- `src/app.module.ts`, `src/create-application.ts`, `src/main.ts`: Composition Root.
-- `test/unit`, `test/integration`, `test/e2e`: separate Jest projects.
+Billing owns an independent Neon Project/database `neondb`. Runtime database configuration remains optional with verified TLS, `synchronize:false` and `migrationsRun:false`; no persistence entity or migration is implemented. `DIRECT_DATABASE_URL` is reserved for future explicit migrations on the same owned project. No other service database may be accessed.
 
-Domain/Application must stay independent of NestJS/ORM/HTTP DTOs. No Domain BaseEntity or shared code package. See [AGENTS.md](AGENTS.md).
+The retained preview adapter uses `ORDER_SERVICE_URL` and `ORDER_SERVICE_TOKEN` to call `GET /internal/orders/{id}` with caller `billing`, a five-second timeout and no automatic retries. Missing configuration/network errors/invalid upstream responses become 503; only explicit upstream `404 ORDER_NOT_FOUND` means an absent Order.
 
-## Database configuration
+## Container and design reference
 
-This service owns one independent Neon Project and its default **neondb**; each other service has its own project/credentials even though the database name is identical. Set DATABASE_ENABLED=true and a local DATABASE_URL only when intentionally checking your owned project. Neon requires TLS; configuration verifies certificates and rejects non-TLS URLs. synchronize and migrationsRun are always false. No schema creation occurs. DIRECT_DATABASE_URL is the non-pooler URL to the same owned project/neondb, reserved for future explicit migrations; createMigrationOptions only builds options, it does not run migrations. There is no migration CLI/script or migration yet.
-
-.env.example contains empty placeholders; never commit real .env, URLs, keys or tokens. Startup errors are redacted. PostgreSQL Docker remains an explicitly configured offline fallback in the overall design; it is not provisioned here. This initialization config intentionally targets Neon/neondb; a later approved offline configuration must preserve separate local databases/roles.
-
-## Container
-
-```sh
-docker build -t csms-billing-service .
-docker run --rm -p 3005:3005 -e DATABASE_ENABLED=false csms-billing-service
-```
-
-The Dockerfile uses the same pinned Node version, separate build/runtime stages and a non-root runtime. Supply secrets only at runtime. No Nginx or overall Compose is configured in this phase.
-
-## Canonical design
-
-[../infrastructure/docs](../infrastructure/docs/project_structure.md) in GitHub repository [DUT-KTPM/infrastructure](https://github.com/DUT-KTPM/infrastructure) is authoritative. A complete readable snapshot is in [docs/reference](docs/reference/SOURCE.md), including all five OpenAPI files and dependencies' contracts. Its manifest records the source base commit plus per-file SHA-256 for the reviewed uncommitted changes. Update canonical documents first and refresh snapshots together; do not edit a copied contract independently. Design SQL under docs/reference is reference documentation, never an executable application migration.
-
-Current base scope adds Domain preview calculation and an HTTP Order gateway. No actual database schema/migration, authentication implementation, recovery infrastructure or distributed framework. No automatic commit or push.
+The existing multi-stage Dockerfile runs as non-root; supply configuration at runtime. No shared Compose/Gateway changes are part of this phase. Authoritative contracts are in [../infrastructure/docs](../infrastructure/docs/project_structure.md), with a read-only snapshot under [docs/reference](docs/reference/SOURCE.md). This phase does not change the shared contracts or reference snapshots.

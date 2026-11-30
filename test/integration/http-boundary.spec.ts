@@ -4,7 +4,6 @@ import { IsString, MinLength } from 'class-validator';
 import request from 'supertest';
 import { configureApplication } from '../../src/create-application';
 
-// Test-only route/DTO exercises global HTTP configuration; no business API is added.
 class ProbeDto {
   @IsString() @MinLength(1) value!: string;
 }
