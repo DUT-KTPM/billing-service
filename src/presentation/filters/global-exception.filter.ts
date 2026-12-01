@@ -21,6 +21,8 @@ const billingStatus: Record<BillingErrorCode, number> = {
   VALIDATION_ERROR: 400,
   DEPENDENCY_UNAVAILABLE: 503,
   ORDER_NOT_FOUND: 404,
+  INVOICE_NOT_FOUND: 404,
+  REVENUE_OVERFLOW: 500,
   ORDER_ALREADY_PAID: 409,
   ORDER_ALREADY_CANCELLED: 409,
   CHECKOUT_IN_PROGRESS: 409,
@@ -67,7 +69,11 @@ export class GlobalExceptionFilter implements ExceptionFilter {
           : 'HTTP_ERROR';
     let message = 'Request failed';
     let details: Record<string, unknown> | null = null;
-    if (exception instanceof ApiException && status === 503) {
+    if (
+      exception instanceof ApiException &&
+      (status === 503 ||
+        (status === 500 && exception.code === 'REVENUE_OVERFLOW'))
+    ) {
       code = exception.code;
       message = exception.message;
       details = exception.details;

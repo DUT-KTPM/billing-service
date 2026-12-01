@@ -5,6 +5,30 @@ import { BillingError } from '../../src/application/errors/billing.error';
 import { billingFixture, ids, input } from '../support/billing-fixture';
 
 describe('CheckoutOrderUseCase', () => {
+  it('waits for a confirmed invoice commit before mark-paid and release', async () => {
+    const f = billingFixture();
+    let confirmCommit!: () => void;
+    const committed = new Promise<void>((resolve) => {
+      confirmCommit = resolve;
+    });
+    let insertStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      insertStarted = resolve;
+    });
+    jest.mocked(f.repository.insert).mockImplementation(async (invoice) => {
+      insertStarted();
+      await committed;
+      f.saved.push(invoice);
+    });
+    const checkout = f.useCase.execute(input());
+    await started;
+    expect(f.orders.markPaid).not.toHaveBeenCalled();
+    expect(f.tables.release).not.toHaveBeenCalled();
+    confirmCommit();
+    expect((await checkout).replayed).toBe(false);
+    expect(f.orders.markPaid).toHaveBeenCalledTimes(1);
+    expect(f.tables.release).toHaveBeenCalledTimes(1);
+  });
   it('recognizes the same checkout committed between the initial two reads', async () => {
     const f = billingFixture();
     await f.useCase.execute(input());

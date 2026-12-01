@@ -19,7 +19,7 @@ export function configureApplication(app: INestApplication): void {
   const settings = new DocumentBuilder()
     .setTitle(SERVICE_NAME)
     .setDescription(
-      'Billing preview/checkout require active STAFF authentication. Persistence and User/checkout integrations are not connected; these fail closed with 503. Official contracts: docs/reference/docs/api-doc/.',
+      'Preview/checkout require active STAFF; invoice history/detail and daily revenue require active MANAGER. Persistence and User/checkout integrations are not connected; these fail closed with 503. Official contracts: docs/reference/docs/api-doc/.',
     )
     .setVersion('0.1.0')
     .addBearerAuth()

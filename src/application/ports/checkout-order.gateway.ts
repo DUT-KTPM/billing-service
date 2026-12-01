@@ -17,5 +17,10 @@ export interface CheckoutOrderGateway {
     expectedVersion: number,
   ): Promise<PreparedOrder>;
   markPaid(orderId: string, checkoutId: string): Promise<void>;
+  /**
+   * Caller must prove no invoice exists and no insert/commit or concurrent
+   * checkout remains unresolved. A timeout alone never permits abort.
+   * The current checkout use case deliberately never invokes this operation.
+   */
   abortCheckout(orderId: string, checkoutId: string): Promise<void>;
 }

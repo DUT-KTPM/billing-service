@@ -30,6 +30,16 @@ export const input = (): CheckoutOrderInput => ({
 export function billingFixture() {
   const saved: Invoice[] = [];
   const repository: IInvoiceRepository = {
+    findById: jest.fn(
+      async (id: string) => saved.find((i) => i.id === id) ?? null,
+    ),
+    list: jest.fn(async () => ({ invoices: [], total: 0n })),
+    aggregateRevenue: jest.fn(async () => ({
+      totalRevenue: 0n,
+      invoiceCount: 0n,
+      cashRevenue: 0n,
+      bankTransferRevenue: 0n,
+    })),
     findByCheckoutId: jest.fn(
       async (key: string) => saved.find((i) => i.checkoutId === key) ?? null,
     ),

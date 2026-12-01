@@ -9,7 +9,20 @@
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiHeader, ApiOperation } from '@nestjs/swagger';
+import {
+  ApiBearerAuth,
+  ApiHeader,
+  ApiOperation,
+  ApiOkResponse,
+  ApiCreatedResponse,
+  ApiParam,
+  ApiTags,
+} from '@nestjs/swagger';
+import { BillingApiErrors } from '../decorators/billing-api-errors.decorator';
+import {
+  InvoiceResponseDto,
+  PreviewResponseDto,
+} from '../dto/responses/billing-response.dto';
 import type { Response } from 'express';
 import { PreviewOrderUseCase } from '../../application/use-cases/preview-order.use-case';
 import { CheckoutOrderUseCase } from '../../application/use-cases/checkout-order.use-case';
@@ -24,6 +37,7 @@ import { RolesGuard } from '../guards/roles.guard';
 import { CheckoutOrderDto } from '../dto/requests/checkout-order.dto';
 
 @Controller('api/billing')
+@ApiTags('Checkout')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('STAFF')
@@ -36,6 +50,16 @@ export class BillingController {
   ) {}
 
   @Get('orders/:id/preview')
+  @ApiOperation({
+    summary: 'Preview an open order without recording payment (STAFF)',
+  })
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({ type: PreviewResponseDto })
+  @BillingApiErrors({
+    404: 'ORDER_NOT_FOUND',
+    409: 'CHECKOUT_IN_PROGRESS, ORDER_ALREADY_CANCELLED, ORDER_ALREADY_PAID',
+    422: 'ORDER_IS_EMPTY',
+  })
   async preview(
     @Param('id', new ParseUUIDPipe()) orderId: string,
   ): Promise<{ data: PreviewOrderOutput }> {
@@ -43,6 +67,21 @@ export class BillingController {
   }
 
   @Post('orders/:id/checkout')
+  @ApiParam({ name: 'id', format: 'uuid' })
+  @ApiOkResponse({
+    description: 'Idempotent replay; no downstream calls repeated',
+    type: InvoiceResponseDto,
+  })
+  @ApiCreatedResponse({
+    description: 'Invoice committed, Order paid and Table released',
+    type: InvoiceResponseDto,
+  })
+  @BillingApiErrors({
+    404: 'ORDER_NOT_FOUND',
+    409: 'CHECKOUT_IN_PROGRESS, IDEMPOTENCY_KEY_REUSED, ORDER_ALREADY_CANCELLED, ORDER_ALREADY_PAID, PAYMENT_AMOUNT_CHANGED, VERSION_CONFLICT',
+    422: 'ORDER_IS_EMPTY',
+    503: 'DEPENDENCY_UNAVAILABLE. A known invoice commit includes paymentRecorded=true, invoiceId/orderId/checkoutId and manualReconciliationRequired=true. An ambiguous commit never asserts that payment was not recorded.',
+  })
   @ApiOperation({
     summary:
       'Confirm manual payment (persistence/integration not connected yet)',

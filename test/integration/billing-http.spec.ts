@@ -7,6 +7,10 @@ import { AuthenticateUser } from '../../src/application/authorization/authentica
 import { AuthorizeUser } from '../../src/application/authorization/authorize-user';
 import { CheckoutOrderUseCase } from '../../src/application/use-cases/checkout-order.use-case';
 import { PreviewOrderUseCase } from '../../src/application/use-cases/preview-order.use-case';
+import { GetInvoiceUseCase } from '../../src/application/use-cases/get-invoice.use-case';
+import { ListInvoicesUseCase } from '../../src/application/use-cases/list-invoices.use-case';
+import { GetDailyRevenueUseCase } from '../../src/application/use-cases/get-daily-revenue.use-case';
+import type { ListInvoicesInput } from '../../src/application/dto/invoice-queries';
 import type { UserAccount } from '../../src/application/ports/user.gateway';
 import { Rs256TokenVerifier } from '../../src/infrastructure/auth/rs256-token-verifier';
 import { billingFixture, ids, input } from '../support/billing-fixture';
@@ -49,6 +53,21 @@ describe('Billing authenticated HTTP flow (isolated adapters)', () => {
           execute: (value: ReturnType<typeof input>) =>
             f.useCase.execute(value),
         }),
+      })
+      .overrideProvider(ListInvoicesUseCase)
+      .useValue({
+        execute: (query: ListInvoicesInput) =>
+          new ListInvoicesUseCase(f.repository).execute(query),
+      })
+      .overrideProvider(GetInvoiceUseCase)
+      .useValue({
+        execute: (id: string) =>
+          new GetInvoiceUseCase(f.repository).execute(id),
+      })
+      .overrideProvider(GetDailyRevenueUseCase)
+      .useValue({
+        execute: (date: string) =>
+          new GetDailyRevenueUseCase(f.repository).execute(date),
       })
       .overrideProvider(PreviewOrderUseCase)
       .useValue(
@@ -176,5 +195,144 @@ describe('Billing authenticated HTTP flow (isolated adapters)', () => {
     await checkout().expect(200);
     expect(f.repository.insert).toHaveBeenCalledTimes(1);
     expect(f.tables.release).toHaveBeenCalledTimes(1);
+  });
+
+  const managerGet = (url: string) =>
+    request(app.getHttpServer())
+      .get(url)
+      .set('Authorization', `Bearer ${keys.token()}`);
+  const readPaths = [
+    '/api/billing/invoices',
+    `/api/billing/invoices/${ids.invoice}`,
+    '/api/billing/revenue/daily?date=2026-11-30',
+  ];
+
+  it.each(readPaths)(
+    'enforces authentication and exact MANAGER rights for %s',
+    async (url) => {
+      await request(app.getHttpServer()).get(url).expect(401);
+      await managerGet(url).expect(403);
+      account = { id: ids.staff, role: 'MANAGER', status: 'LOCKED' };
+      const locked = await managerGet(url).expect(403);
+      expect(locked.body.error.code).toBe('ACCOUNT_LOCKED');
+      account = { id: ids.staff, role: 'MANAGER', status: 'ACTIVE' };
+      accountUnavailable = true;
+      await managerGet(url).expect(503);
+    },
+  );
+
+  it('lists invoices with defaults, validates pagination and returns the detail snapshot', async () => {
+    const created = await checkout().expect(201);
+    account = { id: ids.staff, role: 'MANAGER', status: 'ACTIVE' };
+    jest
+      .mocked(f.repository.list)
+      .mockResolvedValue({ invoices: f.saved, total: 1n });
+    const list = await managerGet('/api/billing/invoices').expect(200);
+    expect(list.body).toEqual({
+      data: [created.body.data],
+      meta: { page: 1, limit: 20, total: 1 },
+    });
+    const detail = await managerGet(
+      `/api/billing/invoices/${ids.invoice.toUpperCase()}`,
+    ).expect(200);
+    expect(detail.body).toEqual(created.body);
+    await managerGet(
+      '/api/billing/invoices?date=2026-11-30&page=2&limit=100',
+    ).expect(200);
+    expect(f.repository.list).toHaveBeenLastCalledWith({
+      page: 2,
+      limit: 100,
+      dateRange: {
+        fromInclusive: '2026-11-29T17:00:00.000Z',
+        toExclusive: '2026-11-30T17:00:00.000Z',
+      },
+    });
+    for (const query of [
+      'page=0',
+      'page=',
+      'page=1.5',
+      'page=1e2',
+      'page=0x10',
+      'page=2147483648',
+      'page=1&page=2',
+      'limit=101',
+      'limit=-1',
+      'date=2026-02-30',
+      'date=2026-2-01',
+      'unknown=1',
+    ]) {
+      const response = await managerGet(
+        `/api/billing/invoices?${query}`,
+      ).expect(400);
+      expect(response.body.error.code).toBe('VALIDATION_ERROR');
+    }
+  });
+
+  it('returns a specific 404 only for a missing invoice and redacts dependency errors', async () => {
+    account = { id: ids.staff, role: 'MANAGER', status: 'ACTIVE' };
+    const missing = await managerGet(
+      `/api/billing/invoices/${ids.invoice}`,
+    ).expect(404);
+    expect(missing.body.error.code).toBe('INVOICE_NOT_FOUND');
+    await managerGet('/api/billing/invoices/not-a-uuid').expect(400);
+    jest
+      .mocked(f.repository.findById)
+      .mockRejectedValue(new Error('private SQL'));
+    jest.mocked(f.repository.list).mockRejectedValue(new Error('private SQL'));
+    jest
+      .mocked(f.repository.aggregateRevenue)
+      .mockRejectedValue(new Error('private SQL'));
+    for (const url of readPaths) {
+      const response = await managerGet(url).expect(503);
+      expect(response.body.error).toEqual({
+        code: 'DEPENDENCY_UNAVAILABLE',
+        message: 'DEPENDENCY_UNAVAILABLE',
+        details: null,
+      });
+    }
+  });
+
+  it('returns zero revenue for an empty day and rejects missing/invalid calendar dates', async () => {
+    account = { id: ids.staff, role: 'MANAGER', status: 'ACTIVE' };
+    const response = await managerGet(
+      '/api/billing/revenue/daily?date=2026-11-30',
+    ).expect(200);
+    expect(response.body.data).toEqual({
+      date: '2026-11-30',
+      timezone: 'Asia/Ho_Chi_Minh',
+      totalRevenue: 0,
+      invoiceCount: 0,
+      cashRevenue: 0,
+      bankTransferRevenue: 0,
+    });
+    for (const query of [
+      '',
+      '?date=',
+      '?date=2026-02-29',
+      '?date=2026-12-01T00:00:00Z',
+      '?date=2026-11-30&extra=1',
+      '?date=2026-11-30&date=2026-12-01',
+    ])
+      await managerGet(`/api/billing/revenue/daily${query}`).expect(400);
+  });
+
+  it('preserves REVENUE_OVERFLOW as a safe HTTP 500 code', async () => {
+    account = { id: ids.staff, role: 'MANAGER', status: 'ACTIVE' };
+    jest.mocked(f.repository.aggregateRevenue).mockResolvedValue({
+      totalRevenue: 9007199254740992n,
+      invoiceCount: 1n,
+      cashRevenue: 9007199254740992n,
+      bankTransferRevenue: 0n,
+    });
+    const response = await managerGet(
+      '/api/billing/revenue/daily?date=2026-11-30',
+    ).expect(500);
+    expect(response.body).toEqual({
+      error: {
+        code: 'REVENUE_OVERFLOW',
+        message: 'REVENUE_OVERFLOW',
+        details: null,
+      },
+    });
   });
 });

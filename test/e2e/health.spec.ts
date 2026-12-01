@@ -32,11 +32,41 @@ describe('standalone health scaffold', () => {
       .get('/docs-json')
       .expect(200);
     expect(Object.keys(response.body.paths).sort()).toEqual([
+      '/api/billing/invoices',
+      '/api/billing/invoices/{id}',
       '/api/billing/orders/{id}/checkout',
       '/api/billing/orders/{id}/preview',
+      '/api/billing/revenue/daily',
       '/health',
     ]);
     expect(response.body.paths['/health'].get.responses['200']).toBeDefined();
+    const paths = response.body.paths;
+    expect(
+      paths['/api/billing/orders/{id}/checkout'].post.responses['200'].content[
+        'application/json'
+      ].schema,
+    ).toEqual({ $ref: '#/components/schemas/InvoiceResponseDto' });
+    expect(
+      paths['/api/billing/orders/{id}/checkout'].post.responses['201'],
+    ).toBeDefined();
+    expect(
+      paths['/api/billing/invoices/{id}'].get.responses['404'].description,
+    ).toBe('INVOICE_NOT_FOUND');
+    expect(
+      paths['/api/billing/revenue/daily'].get.responses['500'].description,
+    ).toContain('REVENUE_OVERFLOW');
+    expect(
+      response.body.components.schemas.DailyRevenueDto.properties.totalRevenue
+        .type,
+    ).toBe('integer');
+    expect(response.body.components.schemas.InvoiceDto.required).toContain(
+      'items',
+    );
+    expect(
+      paths['/api/billing/revenue/daily'].get.parameters.find(
+        (p: { name: string }) => p.name === 'date',
+      ).required,
+    ).toBe(true);
   });
   it('rejects anonymous preview requests before parameter validation', async () => {
     const response = await request(app.getHttpServer())

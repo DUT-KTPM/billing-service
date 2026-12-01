@@ -9,7 +9,8 @@ Billing on NestJS, port **3005**, using Clean Architecture. This phase implement
 - Application ports for Order read/checkout, Table owner-matching release, User current account, token verification, invoice IDs and clock.
 - `CheckoutOrderUseCase`: find existing invoice, prepare Order, validate locked snapshot and total, insert invoice, mark paid, release Table.
 - Protected `GET /api/billing/orders/{id}/preview` and `POST /api/billing/orders/{id}/checkout` (STAFF only).
-- Public `/health`, `/docs` and `/docs-json`. Invoice history/detail and daily revenue remain future work.
+- `ListInvoicesUseCase`, `GetInvoiceUseCase`, `GetDailyRevenueUseCase` and protected MANAGER invoice history/detail and daily revenue endpoints.
+- Public `/health`, `/docs` and `/docs-json`, with Billing success/error schemas and status codes.
 
 Runtime persistence, User lookup and checkout Order/Table adapters deliberately return `503 DEPENDENCY_UNAVAILABLE`. They do not store payments in memory or trust sample users. The existing preview HTTP Order gateway is retained, but protected preview also requires a real current-account adapter before it can succeed in the running application. Only tests supply fake ports.
 
@@ -38,6 +39,20 @@ The path orderId, header checkoutId, method, total and version are validated. Un
 Invoice snapshots and totals are created from the locked Order snapshot, never a client-provided item list. After a known invoice commit, a downstream failure returns `503` with `paymentRecorded=true`, invoiceId/orderId/checkoutId and `manualReconciliationRequired=true`. The invoice remains recorded. An ambiguous insert/commit returns `503` without asserting whether payment was recorded; preserve the same key for retry/manual reconciliation.
 
 There is no automatic compensation: the current request cannot prove no concurrent checkout write is unresolved, so it never calls abort after an error or amount mismatch. Amount mismatch returns `409 PAYMENT_AMOUNT_CHANGED` with reconciliation identity; the Order lock may require manual reconciliation. The abort port documents the safety requirement for future integrations. There are no cross-service transactions, background recovery, progress tables or automatic continuation on replay.
+
+## Invoice history and daily revenue
+
+All three read endpoints require a current ACTIVE MANAGER; STAFF cannot access them.
+
+- `GET /api/billing/invoices?date=YYYY-MM-DD&page=1&limit=20`: optional date, page 1..2147483647, limit 1..100. Returns `{data: Invoice[], meta: {page, limit, total}}`. Sort by paidAt descending, then id descending for equal timestamps. Empty/out-of-range pages return an empty array with the matching total.
+- `GET /api/billing/invoices/{id}`: returns `{data: Invoice}` or `404 INVOICE_NOT_FOUND`.
+- `GET /api/billing/revenue/daily?date=YYYY-MM-DD`: required calendar date. Returns `{data: {date, timezone, totalRevenue, invoiceCount, cashRevenue, bankTransferRevenue}}`. Empty days return zero totals.
+
+Dates are validated as real calendar dates. Filtering and aggregation use the same inclusive-start/exclusive-end UTC range for a day in `Asia/Ho_Chi_Minh`, independent of the server timezone. Unknown query fields and invalid pagination are rejected with 400.
+
+Repository aggregate values and list counts remain `bigint` until checked before JSON conversion. Every revenue numeric field must fit `Number.MAX_SAFE_INTEGER`; overflow returns `500 REVENUE_OVERFLOW`. Unexpected internal errors remain redacted. The future persistence adapter must compute exact SUM/COUNT in the database, not load the invoice history into the use case. Every recorded invoice counts, including a payment whose downstream mark-paid/release failed.
+
+The shared repository provider in `app.module.ts` is used by checkout and all read use cases. `insert()` resolves only after confirmed local commit; only a confirmed unique conflict may throw `InvoiceConflictError`. A lost commit acknowledgement remains an unknown outcome. Runtime continues to return 503 until real persistence and User adapters are connected; these routes never serve sample data.
 
 ## Architecture
 
