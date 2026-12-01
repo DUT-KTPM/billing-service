@@ -1,18 +1,19 @@
 # billing-service
 
-Billing on NestJS, port **3005**, using Clean Architecture. This phase implements Billing independently; there is no invoice database, schema or migration and no new real User/Order checkout/Table integration.
+Billing on NestJS, port **3005**, using Clean Architecture. Billing includes its own PostgreSQL persistence and TypeORM migration. User/Order checkout/Table HTTP integrations remain a separate phase.
 
 ## Implemented
 
 - Immutable `Invoice` and `InvoiceItemSnapshot`, `PaymentMethod` CASH/BANK_TRANSFER and exact integer `Money` calculations.
 - Domain `IInvoiceRepository` interface with atomic insert/commit and unique order/checkout contracts.
+- `InvoiceOrmEntity`, explicit Domain/ORM mapper, initial invoices migration and `PostgresInvoiceRepository` for inserts, identity lookups, pagination and exact daily aggregates.
 - Application ports for Order read/checkout, Table owner-matching release, User current account, token verification, invoice IDs and clock.
 - `CheckoutOrderUseCase`: find existing invoice, prepare Order, validate locked snapshot and total, insert invoice, mark paid, release Table.
 - Protected `GET /api/billing/orders/{id}/preview` and `POST /api/billing/orders/{id}/checkout` (STAFF only).
 - `ListInvoicesUseCase`, `GetInvoiceUseCase`, `GetDailyRevenueUseCase` and protected MANAGER invoice history/detail and daily revenue endpoints.
 - Public `/health`, `/docs` and `/docs-json`, with Billing success/error schemas and status codes.
 
-Runtime persistence, User lookup and checkout Order/Table adapters deliberately return `503 DEPENDENCY_UNAVAILABLE`. They do not store payments in memory or trust sample users. The existing preview HTTP Order gateway is retained, but protected preview also requires a real current-account adapter before it can succeed in the running application. Only tests supply fake ports.
+With `DATABASE_ENABLED=true`, all Billing use cases share the real PostgreSQL repository. With `false`, persistence returns `503 DEPENDENCY_UNAVAILABLE`. User lookup and checkout Order/Table adapters remain unavailable; protected HTTP APIs still require the future current-account adapter to succeed. The existing preview HTTP Order gateway is retained. Runtime never stores payments in memory or trusts sample users; isolated test ports remain in test code only.
 
 ## Authentication and authorization
 
@@ -50,15 +51,15 @@ All three read endpoints require a current ACTIVE MANAGER; STAFF cannot access t
 
 Dates are validated as real calendar dates. Filtering and aggregation use the same inclusive-start/exclusive-end UTC range for a day in `Asia/Ho_Chi_Minh`, independent of the server timezone. Unknown query fields and invalid pagination are rejected with 400.
 
-Repository aggregate values and list counts remain `bigint` until checked before JSON conversion. Every revenue numeric field must fit `Number.MAX_SAFE_INTEGER`; overflow returns `500 REVENUE_OVERFLOW`. Unexpected internal errors remain redacted. The future persistence adapter must compute exact SUM/COUNT in the database, not load the invoice history into the use case. Every recorded invoice counts, including a payment whose downstream mark-paid/release failed.
+Repository aggregate values and list counts remain `bigint` until checked before JSON conversion. Every revenue numeric field must fit `Number.MAX_SAFE_INTEGER`; overflow returns `500 REVENUE_OVERFLOW`. Unexpected internal errors remain redacted. The PostgreSQL repository computes SUM/COUNT in SQL, casts exact results to text and then converts to bigint, including sums beyond PostgreSQL BIGINT range. List count and rows use one REPEATABLE READ transaction. Every recorded invoice counts, including a payment whose downstream mark-paid/release failed.
 
-The shared repository provider in `app.module.ts` is used by checkout and all read use cases. `insert()` resolves only after confirmed local commit; only a confirmed unique conflict may throw `InvoiceConflictError`. A lost commit acknowledgement remains an unknown outcome. Runtime continues to return 503 until real persistence and User adapters are connected; these routes never serve sample data.
+The shared repository provider in `app.module.ts` is used by checkout and all read use cases. `insert()` resolves only after confirmed local commit; only a confirmed order/checkout unique conflict followed by successful rollback throws `InvoiceConflictError`. A lost commit acknowledgement remains an unknown outcome. Inserts never update an existing invoice. The mapper checks the stored total against immutable item snapshots when loading an invoice.
 
 ## Architecture
 
 - Domain: business objects, Money and repository contract; plain TypeScript.
 - Application: use cases, authorization, input/output and dependency ports; no NestJS/TypeORM.
-- Infrastructure: JWT verification, existing preview HTTP gateway, configuration and explicitly unavailable adapters.
+- Infrastructure: PostgreSQL entity/mapper/migration/repository, JWT verification, existing preview HTTP gateway, configuration and explicitly unavailable external adapters.
 - Presentation: request validation, guards/decorators, controllers and centralized error-to-HTTP mapping.
 - Composition Root: `app.module.ts`, `create-application.ts`, `main.ts` wire concrete dependencies.
 
@@ -77,11 +78,21 @@ npm test
 npm run start:dev
 ```
 
-On PowerShell use `Copy-Item .env.example .env`. Keep `DATABASE_ENABLED=false`. Put actual credentials only in local environment, never source control or logs. Tests require no database or running external service; test signing keys are generated in memory. See [test/README.md](test/README.md).
+On PowerShell use `Copy-Item .env.example .env`. Keep `DATABASE_ENABLED=false` for standalone startup, or follow the DB setup below. Put actual credentials only in local environment, never source control or logs. `npm test` requires no database or running external service; `npm run test:db` separately requires an isolated local PostgreSQL database. See [test/README.md](test/README.md).
 
 ## Database and existing preview adapter
 
-Billing owns an independent Neon Project/database `neondb`. Runtime database configuration remains optional with verified TLS, `synchronize:false` and `migrationsRun:false`; no persistence entity or migration is implemented. `DIRECT_DATABASE_URL` is reserved for future explicit migrations on the same owned project. No other service database may be accessed.
+Billing owns an independent Neon Project/database `neondb`. Runtime configuration uses verified TLS, `synchronize:false` and `migrationsRun:false`. No other service database may be accessed. The owned business table is `invoices`; the migration also uses TypeORM's technical `migrations` table. Invoice lines are JSONB, with no separate invoice-items/revenue/progress table or foreign keys to other services.
+
+To prepare the owned Neon database:
+
+1. Set `DATABASE_URL` locally to Billing's runtime TLS endpoint and `DIRECT_DATABASE_URL` to its non-pooler endpoint, both on the same project and `neondb`. Migration configuration checks that the hosts match after removing the pooler suffix; it never falls back to the runtime endpoint.
+2. Run `npm run migration:show`, then `npm run migration:run`. These commands build and load the compiled TypeORM DataSource. They read `.env` if present; existing process environment takes precedence. Migration execution is explicit and transactional.
+3. Set `DATABASE_ENABLED=true` and start Billing. No migration or schema synchronization occurs during startup.
+
+`npm run migration:revert` undoes the latest migration; the initial down migration **drops invoices and its data**. Use only when explicitly intended on the correct database. No migration has been applied to Neon as part of implementing this code. There is no production seed; an empty database legitimately returns empty history and zero revenue.
+
+For DB verification, use a separate local PostgreSQL 16 database named `billing_test` and set `BILLING_TEST_DATABASE_URL` in the shell, then run `npm run test:db`. The tests require a loopback connection with no URL query options, never read `.env`, and never use `DATABASE_URL`. Each run creates and removes its own generated schema. Docker is optional tooling for supplying the temporary PostgreSQL server; it is not required by the application or repository.
 
 The retained preview adapter uses `ORDER_SERVICE_URL` and `ORDER_SERVICE_TOKEN` to call `GET /internal/orders/{id}` with caller `billing`, a five-second timeout and no automatic retries. Missing configuration/network errors/invalid upstream responses become 503; only explicit upstream `404 ORDER_NOT_FOUND` means an absent Order.
 

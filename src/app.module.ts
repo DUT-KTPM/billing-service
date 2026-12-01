@@ -1,6 +1,8 @@
 import { DynamicModule, Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { PostgresInvoiceRepository } from './infrastructure/persistence/repositories/postgres-invoice.repository';
 import { createDatabaseOptions } from './infrastructure/config/database.config';
 import { validateEnvironment } from './infrastructure/config/environment';
 import { SERVICE_NAME } from './infrastructure/config/service.config';
@@ -69,10 +71,17 @@ export class AppModule {
         { provide: 'SERVICE_NAME', useValue: SERVICE_NAME },
         JwtAuthGuard,
         RolesGuard,
-        {
-          provide: INVOICE_REPOSITORY,
-          useFactory: () => new UnavailableInvoiceRepository(),
-        },
+        environment.DATABASE_ENABLED
+          ? {
+              provide: INVOICE_REPOSITORY,
+              inject: [DataSource],
+              useFactory: (dataSource: DataSource) =>
+                new PostgresInvoiceRepository(dataSource),
+            }
+          : {
+              provide: INVOICE_REPOSITORY,
+              useFactory: () => new UnavailableInvoiceRepository(),
+            },
         {
           provide: ListInvoicesUseCase,
           inject: [INVOICE_REPOSITORY],

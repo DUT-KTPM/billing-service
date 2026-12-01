@@ -84,7 +84,7 @@ export class BillingController {
   })
   @ApiOperation({
     summary:
-      'Confirm manual payment (persistence/integration not connected yet)',
+      'Confirm manual payment (Order/Table integration not connected yet)',
   })
   @ApiHeader({
     name: 'Idempotency-Key',

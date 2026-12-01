@@ -17,10 +17,14 @@
     "lint:fix": "npm run lint -- --fix",
     "format": "prettier --write \"{src,test}/**/*.ts\" \"*.{json,cjs,mjs}\"",
     "format:check": "prettier --check \"{src,test}/**/*.ts\" \"*.{json,cjs,mjs}\"",
-    "test": "jest --runInBand",
+    "test": "jest --selectProjects unit integration e2e --runInBand",
     "test:unit": "jest --selectProjects unit --runInBand",
     "test:integration": "jest --selectProjects integration --runInBand",
-    "test:e2e": "jest --selectProjects e2e --runInBand"
+    "test:e2e": "jest --selectProjects e2e --runInBand",
+    "test:db": "jest --selectProjects database --runInBand",
+    "migration:show": "npm run build && typeorm migration:show -d dist/infrastructure/persistence/data-source.js",
+    "migration:run": "npm run build && typeorm migration:run -d dist/infrastructure/persistence/data-source.js",
+    "migration:revert": "npm run build && typeorm migration:revert -d dist/infrastructure/persistence/data-source.js"
   },
   "dependencies": {
     "@nestjs/common": "11.2.12",

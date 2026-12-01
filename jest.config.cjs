@@ -6,4 +6,6 @@ const project = (name) => ({
   transform: { '^.+\\.ts$': ['ts-jest', { tsconfig: 'tsconfig.json' }] },
   clearMocks: true,
 });
-module.exports = { projects: ['unit', 'integration', 'e2e'].map(project) };
+module.exports = {
+  projects: ['unit', 'integration', 'e2e', 'database'].map(project),
+};

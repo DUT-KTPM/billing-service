@@ -3,6 +3,8 @@ import {
   createDatabaseOptions,
   createMigrationOptions,
 } from '../../src/infrastructure/config/database.config';
+import { InvoiceOrmEntity } from '../../src/infrastructure/persistence/entities/invoice.orm-entity';
+import { CreateInvoices1796083200000 } from '../../src/infrastructure/persistence/migrations/1796083200000-create-invoices';
 
 describe('configuration boundaries', () => {
   it('defaults to DB-free health without connection credentials', () => {
@@ -48,8 +50,8 @@ describe('configuration boundaries', () => {
       ssl: { rejectUnauthorized: true },
       synchronize: false,
       migrationsRun: false,
-      entities: [],
-      migrations: [],
+      entities: [InvoiceOrmEntity],
+      migrations: [CreateInvoices1796083200000],
     });
     expect(options.url).not.toContain('sslmode');
     expect(() =>
@@ -59,18 +61,40 @@ describe('configuration boundaries', () => {
     ).toThrow('unsupported TLS');
   });
   it('requires a direct migration endpoint without falling back to runtime URL', () => {
-    expect(() => createMigrationOptions(undefined)).toThrow(
+    expect(() => createMigrationOptions(undefined, undefined)).toThrow(
       'DIRECT_DATABASE_URL is required',
     );
     expect(() =>
       createMigrationOptions(
+        'postgresql://ep-example-pooler.example.invalid/neondb?sslmode=require',
         'postgresql://ep-example-pooler.example.invalid/neondb?sslmode=require',
       ),
     ).toThrow('direct endpoint');
     expect(
       createMigrationOptions(
         'postgresql://example.invalid/neondb?sslmode=verify-full',
+        'postgresql://example.invalid/neondb?sslmode=verify-full',
       ).synchronize,
     ).toBe(false);
+  });
+  it('accepts matching pooler/direct endpoints and rejects migration on a different project', () => {
+    expect(
+      createMigrationOptions(
+        'postgresql://ep-billing.region.neon.tech/neondb?sslmode=verify-full',
+        'postgresql://ep-billing-pooler.region.neon.tech/neondb?sslmode=require',
+      ).migrationsRun,
+    ).toBe(false);
+    expect(() =>
+      createMigrationOptions(
+        'postgresql://ep-other.region.neon.tech/neondb?sslmode=require',
+        'postgresql://ep-billing.region.neon.tech/neondb?sslmode=require',
+      ),
+    ).toThrow('same owned project');
+    expect(() =>
+      createMigrationOptions(
+        'postgresql://example.invalid/neondb?sslmode=require',
+        undefined,
+      ),
+    ).toThrow('DATABASE_URL is required');
   });
 });
