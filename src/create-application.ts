@@ -19,7 +19,7 @@ export function configureApplication(app: INestApplication): void {
   const settings = new DocumentBuilder()
     .setTitle(SERVICE_NAME)
     .setDescription(
-      'Preview/checkout require active STAFF; invoice history/detail and daily revenue require active MANAGER. PostgreSQL persistence is available when DATABASE_ENABLED=true and migrations have been applied. User and checkout service integrations remain unavailable and fail closed with 503. Official contracts: docs/reference/docs/api-doc/.',
+      'Preview/checkout require active STAFF; invoice history/detail and daily revenue require active MANAGER. Configure the User, Order and Table HTTP endpoints and their internal service tokens. PostgreSQL persistence requires DATABASE_ENABLED=true and applied migrations. Official contracts: docs/reference/docs/api-doc/.',
     )
     .setVersion('0.1.0')
     .addBearerAuth()

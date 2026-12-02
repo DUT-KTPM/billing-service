@@ -83,8 +83,7 @@ export class BillingController {
     503: 'DEPENDENCY_UNAVAILABLE. A known invoice commit includes paymentRecorded=true, invoiceId/orderId/checkoutId and manualReconciliationRequired=true. An ambiguous commit never asserts that payment was not recorded.',
   })
   @ApiOperation({
-    summary:
-      'Confirm manual payment (Order/Table integration not connected yet)',
+    summary: 'Confirm manual payment (STAFF)',
   })
   @ApiHeader({
     name: 'Idempotency-Key',

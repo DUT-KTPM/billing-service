@@ -1,6 +1,6 @@
 # billing-service
 
-Billing on NestJS, port **3005**, using Clean Architecture. Billing includes its own PostgreSQL persistence and TypeORM migration. User/Order checkout/Table HTTP integrations remain a separate phase.
+Billing on NestJS, port **3005**, using Clean Architecture. Billing includes PostgreSQL persistence, TypeORM migration and internal HTTP gateways for User, Order and Table.
 
 ## Implemented
 
@@ -13,13 +13,13 @@ Billing on NestJS, port **3005**, using Clean Architecture. Billing includes its
 - `ListInvoicesUseCase`, `GetInvoiceUseCase`, `GetDailyRevenueUseCase` and protected MANAGER invoice history/detail and daily revenue endpoints.
 - Public `/health`, `/docs` and `/docs-json`, with Billing success/error schemas and status codes.
 
-With `DATABASE_ENABLED=true`, all Billing use cases share the real PostgreSQL repository. With `false`, persistence returns `503 DEPENDENCY_UNAVAILABLE`. User lookup and checkout Order/Table adapters remain unavailable; protected HTTP APIs still require the future current-account adapter to succeed. The existing preview HTTP Order gateway is retained. Runtime never stores payments in memory or trusts sample users; isolated test ports remain in test code only.
+With `DATABASE_ENABLED=true`, all Billing use cases share the PostgreSQL repository. With `false`, persistence returns `503 DEPENDENCY_UNAVAILABLE`. All protected routes require a configured User endpoint. Preview also requires Order, and a new checkout requires Order, Table and Billing PostgreSQL.
 
 ## Authentication and authorization
 
 `JwtAuthGuard` calls plain Application `AuthenticateUser`, which uses the Infrastructure RS256 verifier. The verifier checks a configured RSA public key (at least 2048 bits), RS256 signature, issuer `csms-user-service`, audience `csms-api`, UUID subject, expiry and 1800-second lifetime. It never follows token-supplied key URLs. Set `JWT_PUBLIC_KEY` locally to the User Service public PEM key; literal backslash-n sequences are accepted. No private signing key belongs in Billing.
 
-`RolesGuard` calls `AuthorizeUser` through `UserGateway` for current role/status on every protected request. STAFF and MANAGER are independent roles. Locked accounts return `403 ACCOUNT_LOCKED`; wrong roles return `403 FORBIDDEN`; missing accounts return `401 UNAUTHORIZED`; unavailable verification returns `503`. The running app fails closed until User integration is supplied.
+`RolesGuard` calls `AuthorizeUser` through `UserGateway` for current role/status on every protected request. STAFF and MANAGER are independent roles. Locked accounts return `403 ACCOUNT_LOCKED`; wrong roles return `403 FORBIDDEN`; missing accounts return `401 UNAUTHORIZED`; unavailable verification returns `503`.
 
 Checkout staffId comes only from verified JWT sub. Role headers and token role claims cannot override the current User account. Health and Swagger remain public; Billing provides no internal business endpoints needing an inbound service-token guard.
 
@@ -59,7 +59,7 @@ The shared repository provider in `app.module.ts` is used by checkout and all re
 
 - Domain: business objects, Money and repository contract; plain TypeScript.
 - Application: use cases, authorization, input/output and dependency ports; no NestJS/TypeORM.
-- Infrastructure: PostgreSQL entity/mapper/migration/repository, JWT verification, existing preview HTTP gateway, configuration and explicitly unavailable external adapters.
+- Infrastructure: PostgreSQL entity/mapper/migration/repository, JWT verification, internal HTTP gateways and configuration.
 - Presentation: request validation, guards/decorators, controllers and centralized error-to-HTTP mapping.
 - Composition Root: `app.module.ts`, `create-application.ts`, `main.ts` wire concrete dependencies.
 
@@ -80,7 +80,7 @@ npm run start:dev
 
 On PowerShell use `Copy-Item .env.example .env`. Keep `DATABASE_ENABLED=false` for standalone startup, or follow the DB setup below. Put actual credentials only in local environment, never source control or logs. `npm test` requires no database or running external service; `npm run test:db` separately requires an isolated local PostgreSQL database. See [test/README.md](test/README.md).
 
-## Database and existing preview adapter
+## Database
 
 Billing owns an independent Neon Project/database `neondb`. Runtime configuration uses verified TLS, `synchronize:false` and `migrationsRun:false`. No other service database may be accessed. The owned business table is `invoices`; the migration also uses TypeORM's technical `migrations` table. Invoice lines are JSONB, with no separate invoice-items/revenue/progress table or foreign keys to other services.
 
@@ -94,7 +94,15 @@ To prepare the owned Neon database:
 
 For DB verification, use a separate local PostgreSQL 16 database named `billing_test` and set `BILLING_TEST_DATABASE_URL` in the shell, then run `npm run test:db`. The tests require a loopback connection with no URL query options, never read `.env`, and never use `DATABASE_URL`. Each run creates and removes its own generated schema. Docker is optional tooling for supplying the temporary PostgreSQL server; it is not required by the application or repository.
 
-The retained preview adapter uses `ORDER_SERVICE_URL` and `ORDER_SERVICE_TOKEN` to call `GET /internal/orders/{id}` with caller `billing`, a five-second timeout and no automatic retries. Missing configuration/network errors/invalid upstream responses become 503; only explicit upstream `404 ORDER_NOT_FOUND` means an absent Order.
+## Internal HTTP configuration
+
+| Settings | Calls |
+| --- | --- |
+| `USER_SERVICE_URL`, `USER_SERVICE_TOKEN` | `GET /internal/users/{id}/auth-status` |
+| `ORDER_SERVICE_URL`, `ORDER_SERVICE_TOKEN` | Order read, prepare-checkout, mark-paid and abort-checkout |
+| `TABLE_SERVICE_URL`, `TABLE_SERVICE_TOKEN` | `POST /internal/tables/{id}/release` |
+
+Use the internal service origins and the token each receiver accepts for `X-Service-Name: billing`. Supply the User public key as `JWT_PUBLIC_KEY`. Calls use a five-second timeout, reject redirects and never retry automatically. Missing configuration, unexpected upstream status or invalid response data returns 503. Checkout prepare errors that are part of Billing's public contract retain their business codes. The use case preserves committed invoices and reports reconciliation details if mark-paid or release fails.
 
 ## Container and design reference
 

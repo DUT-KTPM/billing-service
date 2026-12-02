@@ -11,6 +11,10 @@ import { BillingController } from './presentation/controllers/billing.controller
 import type { OrderGateway } from './application/ports/order.gateway';
 import { PreviewOrderUseCase } from './application/use-cases/preview-order.use-case';
 import { HttpOrderGateway } from './infrastructure/gateways/http-order.gateway';
+import { HttpCheckoutOrderGateway } from './infrastructure/gateways/http-checkout-order.gateway';
+import { HttpTableGateway } from './infrastructure/gateways/http-table.gateway';
+import { HttpUserGateway } from './infrastructure/gateways/http-user.gateway';
+import { InternalHttpClient } from './infrastructure/gateways/internal-http.client';
 import { randomUUID } from 'node:crypto';
 import { AuthenticateUser } from './application/authorization/authenticate-user';
 import { CheckoutOrderUseCase } from './application/use-cases/checkout-order.use-case';
@@ -22,16 +26,21 @@ import { InvoicesController } from './presentation/controllers/invoices.controll
 import { RevenueController } from './presentation/controllers/revenue.controller';
 import { AuthorizeUser } from './application/authorization/authorize-user';
 import { Rs256TokenVerifier } from './infrastructure/auth/rs256-token-verifier';
-import {
-  UnavailableInvoiceRepository,
-  UnavailableCheckoutOrderGateway,
-  UnavailableTableGateway,
-  UnavailableUserGateway,
-} from './infrastructure/dependencies/unavailable-billing.adapters';
+import { UnavailableInvoiceRepository } from './infrastructure/dependencies/unavailable-billing.adapters';
 import { JwtAuthGuard } from './presentation/guards/jwt-auth.guard';
 import { RolesGuard } from './presentation/guards/roles.guard';
 const ORDER_GATEWAY = Symbol('ORDER_GATEWAY');
 const INVOICE_REPOSITORY = Symbol('INVOICE_REPOSITORY');
+
+function serviceClient(
+  settings: ConfigService,
+  service: 'USER' | 'ORDER' | 'TABLE',
+) {
+  return new InternalHttpClient(
+    settings.get<string>(`${service}_SERVICE_URL`) ?? '',
+    settings.get<string>(`${service}_SERVICE_TOKEN`) ?? '',
+  );
+}
 
 @Module({})
 export class AppModule {
@@ -112,16 +121,23 @@ export class AppModule {
         },
         {
           provide: AuthorizeUser,
-          useFactory: () => new AuthorizeUser(new UnavailableUserGateway()),
+          inject: [ConfigService],
+          useFactory: (settings: ConfigService) =>
+            new AuthorizeUser(
+              new HttpUserGateway(serviceClient(settings, 'USER')),
+            ),
         },
         {
           provide: CheckoutOrderUseCase,
-          inject: [INVOICE_REPOSITORY],
-          useFactory: (repository: IInvoiceRepository) =>
+          inject: [INVOICE_REPOSITORY, ConfigService],
+          useFactory: (
+            repository: IInvoiceRepository,
+            settings: ConfigService,
+          ) =>
             new CheckoutOrderUseCase(
               repository,
-              new UnavailableCheckoutOrderGateway(),
-              new UnavailableTableGateway(),
+              new HttpCheckoutOrderGateway(serviceClient(settings, 'ORDER')),
+              new HttpTableGateway(serviceClient(settings, 'TABLE')),
               {
                 newInvoiceId: () => randomUUID(),
                 now: () => new Date().toISOString(),
@@ -132,10 +148,7 @@ export class AppModule {
           provide: ORDER_GATEWAY,
           inject: [ConfigService],
           useFactory: (settings: ConfigService) =>
-            new HttpOrderGateway(
-              settings.get<string>('ORDER_SERVICE_URL') ?? '',
-              settings.get<string>('ORDER_SERVICE_TOKEN') ?? '',
-            ),
+            new HttpOrderGateway(serviceClient(settings, 'ORDER')),
         },
         {
           provide: PreviewOrderUseCase,
